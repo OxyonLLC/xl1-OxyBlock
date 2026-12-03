@@ -285,18 +285,25 @@ esac
 # timestamp on a public file, so that is what this reads -- the file's own
 # generatedAt, never just an HTTP 200.
 #
-#   XL1_ALERT_FRESH_FILES  space-separated name=maxAgeSeconds[=publisherEnv]
+#   XL1_ALERT_FRESH_FILES  space-separated name=maxAgeSeconds[=publisherEnv[=base]]
 #                          publisherEnv: this host's publisher config, when the
 #                          file is published from here (its run state then
 #                          says WHY it is stale); empty for another host's file
-#   XL1_ALERT_FRESH_BASE   where the files are read from
+#                          base: where THIS file is read from, when it is not
+#                          XL1_ALERT_FRESH_BASE (e.g. windows.json=1200==https://...)
+#   XL1_ALERT_FRESH_BASE   where the files are read from by default
+#
+# Files can live in different repositories: on 2026-11-28 the Windows publishers
+# moved to xl1-status-data-2026-11 while the Pi kept publishing to xl1-status-data.
+# Read from one base, windows.json froze in the old repository and paged "N min
+# old" every six hours although the real file was fresh.
 #   XL1_ALERT_FRESH_EVERY  seconds between reads (results are reused between)
 #
 # A file is stale only when its generatedAt is older than maxAge: four missed
 # five-minute publishes for a status file, three missed for the 15-minute race
 # feed. A failed read is not "stale": the last good timestamp keeps ageing, and
 # only an hour of failed reads is reported, once, as its own condition.
-FRESH_FILES="${XL1_ALERT_FRESH_FILES-rbpi3.json=1200=/etc/xl1/publish-site.env windows.json=1200 race-mainnet.json=2700=/etc/xl1/publish-race.env}"
+FRESH_FILES="${XL1_ALERT_FRESH_FILES-rbpi3.json=1200=/etc/xl1/publish-site.env windows.json=1200==https://raw.githubusercontent.com/LewSales/xl1-status-data-2026-11/main race-mainnet.json=2700=/etc/xl1/publish-race.env}"
 FRESH_BASE="${XL1_ALERT_FRESH_BASE:-https://raw.githubusercontent.com/LewSales/xl1-status-data/main}"
 FRESH_EVERY="${XL1_ALERT_FRESH_EVERY:-300}"
 FRESH_CACHE="$(dirname "${STATE}")/.telemetry-fresh"
@@ -306,9 +313,9 @@ FRESH_CHECK_FAIL_AFTER="${XL1_ALERT_FRESH_CHECK_FAIL_AFTER:-3600}"
 fresh_cached() { [[ -r "${FRESH_CACHE}" ]] && awk -F'\t' -v n="$1" '$1==n {print $2"\t"$3"\t"$4"\t"$5; exit}' "${FRESH_CACHE}"; }
 
 # Prints "genEpoch<TAB>status" for a good document; nothing (and non-zero) otherwise.
-fresh_read() {
+fresh_read() {  # $1 file name, $2 base (optional; FRESH_BASE when empty)
   local body
-  body="$(curl -fsS --max-time 15 "${FRESH_BASE}/$1" 2>/dev/null)" || return 1
+  body="$(curl -fsS --max-time 15 "${2:-${FRESH_BASE}}/$1" 2>/dev/null)" || return 1
   printf '%s' "${body}" | jq -er '
     (.generatedAt) as $g
     | (if ($g|type) == "number" then ($g / (if $g > 100000000000 then 1000 else 1 end) | floor)
@@ -338,12 +345,12 @@ FRESH_CONDITIONS=""
 if [[ -n "${FRESH_FILES}" ]]; then
   FNOW="$(date +%s)"; NEW_CACHE=""; CHECK_FAILING=""
   for spec in ${FRESH_FILES}; do
-    IFS='=' read -r fname fmax fenv <<< "${spec}"
+    IFS='=' read -r fname fmax fenv fbase <<< "${spec}"
     [[ -n "${fname}" && "${fmax}" =~ ^[0-9]+$ ]] || continue
     base="${fname%.json}"
     IFS=$'\t' read -r gen checked fsince fstatus <<< "$(fresh_cached "${fname}")"
     if [[ ! "${checked:-}" =~ ^[0-9]+$ ]] || (( FNOW - checked >= FRESH_EVERY )); then
-      if got="$(fresh_read "${fname}")" && [[ -n "${got}" ]]; then
+      if got="$(fresh_read "${fname}" "${fbase:-}")" && [[ -n "${got}" ]]; then
         IFS=$'\t' read -r gen fstatus <<< "${got}"; fsince=""
       else
         [[ "${fsince:-}" =~ ^[0-9]+$ ]] || fsince="${FNOW}"
