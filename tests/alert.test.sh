@@ -331,6 +331,22 @@ hasnt "and is not mistaken for a stale file"              "telemetry-stale-windo
 pub 60 60 300
 has   "and recovers when reads work again"                "recovered — telemetry-check-failing" "$(F)"
 
+# A file can be read from its own base (the Windows publishers use another repository).
+mkdir -p "${FR}/pub2"
+cp "${FR}/alert.env" "${FR}/alert.env.one-base"
+sed -i "s#windows.json=1200 #windows.json=1200==file://${FR}/pub2 #" "${FR}/alert.env"
+pub 60 1500 300
+printf '{"schema":1,"label":"windows","status":"ok","generatedAt":"%s"}' "$(iso $(( NOWS - 60 )))" > "${FR}/pub2/windows.json"
+check "a fresh copy at the file's own base is not stale (the old one is ignored)" "$(F --status)" "nothing firing"
+printf '{"schema":1,"label":"windows","status":"ok","generatedAt":"%s"}' "$(iso $(( NOWS - 1500 )))" > "${FR}/pub2/windows.json"
+has   "and a stale copy there is still reported"           "telemetry-stale-windows|default|Public windows.json is 25 min old" "$(F --status)"
+has   "still as another host's file"                       "another host" "$(F --status)"
+mv "${FR}/alert.env.one-base" "${FR}/alert.env"
+grep -q 'windows.json=1200==https://raw.githubusercontent.com/LewSales/xl1-status-data-2026-11/main' "${ALERT}" && printf '    ok   by default windows.json is read from the Windows repository
+' || { printf '    FAIL by default windows.json is read from the Windows repository
+'; FAILED=$((FAILED+1)); }
+pub 60 60 300; F >/dev/null
+
 # A hold silences only the held key.
 pub 1500 1500 300
 F --hold telemetry-stale-rbpi3 5 publisher maintenance >/dev/null
