@@ -21,8 +21,15 @@ cat > "${WORK}/bin/apt" <<STUB
 #!/usr/bin/env bash
 cat "${WORK}/apt-list"
 STUB
+# systemctl: Docker and the producer come back after a runtime upgrade. Without
+# this stub the script waited 2 min for a docker.service that a CI runner does
+# not have, and "--runtime alone" exited 1 (main red since #17, 2026-11-19).
+cat > "${WORK}/bin/systemctl" <<STUB
+#!/usr/bin/env bash
+echo "systemctl \$*" >> "${WORK}/systemctl-calls"; exit 0
+STUB
 echo "containerd.io/stable 2.0 arm64 [upgradable from: 1.9]" > "${WORK}/apt-list"
-chmod +x "${WORK}/bin/apt-get" "${WORK}/bin/apt"
+chmod +x "${WORK}/bin/apt-get" "${WORK}/bin/apt" "${WORK}/bin/systemctl"
 run() { : > "${WORK}/calls"; PATH="${WORK}/bin:${PATH}" XL1_STATE_DIR="${WORK}/state" XL1_HOST_UPDATE_LOG="${WORK}/apt.log" XL1_HOST_UPDATE_REBOOT=notify \
   XL1_REBOOT_REQUIRED_FILE="${WORK}/no-reboot" bash "${SCRIPT}" "$@" >/dev/null 2>&1; echo $?; }
 
