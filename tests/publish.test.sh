@@ -3,7 +3,12 @@
 #   1. a normal run publishes this node's file;
 #   2. a run that finds files but no usable .git (an interrupted rebuild) rebuilds in place
 #      and publishes, where a clone into a non-empty directory used to fail every run;
-#   3. only the newest .git.broken-* copy is kept.
+#   3. only the newest .git.broken-* copy is kept;
+#   5. a .git that is present but CORRUPTED (empty HEAD, zero-byte objects: the 2026-12-01 WinLEW PC failure) is
+#      rebuilt and publishes again, and a file someone left in the working directory survives;
+#   6. a temporary failure (remote unreachable) is NOT treated as corruption: nothing set aside, the next run publishes;
+#   7. a missing working copy is cloned fresh;
+#   8. a run that finds another run holding the lock exits cleanly without touching anything.
 #   ./tests/publish.test.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,5 +48,43 @@ left="$(cd "${T}/work" && ls -1d .git.broken-* 2>/dev/null | tr '\n' ' ')"
 [[ "$(cd "${T}/work" && ls -1d .git.broken-* | wc -l)" -eq 1 && "${left}" != *"2026100"* ]] \
   && ok "older broken copies pruned (kept ${left% })" || bad "broken copies not pruned: ${left}"
 published 4 && ok "and it still publishes" || bad "run 4 did not publish"
+
+# 5. The 2026-12-01 failure: .git present but corrupted ("could not parse HEAD", empty objects).
+echo "owner notes" > "${T}/work/notes-not-ours.txt"
+: > "${T}/work/.git/HEAD"
+find "${T}/work/.git/objects" -type f -name '[0-9a-f]*' 2>/dev/null | head -5 | while read -r f; do chmod u+w "$f"; : > "$f"; done
+run 5; published 5 && ok "a corrupted .git (empty HEAD, empty objects): rebuilt and published" || { bad "a corrupted .git was not recovered"; cat "${T}/out.5"; }
+[[ -f "${T}/work/notes-not-ours.txt" ]] && ok "an unrelated file in the working directory survived the rebuild" || bad "the rebuild removed an unrelated file"
+[[ "$(cd "${T}/work" && ls -1d .git.broken-* 2>/dev/null | wc -l)" -ge 1 ]] && ok "the corrupted .git was kept aside for diagnosis" || bad "the corrupted .git was not kept"
+
+# 6. A temporary failure is not corruption: an unreachable remote must not set the working copy aside.
+before="$(cd "${T}/work" && ls -1d .git.broken-* 2>/dev/null | tr '\n' ' ')"
+# (the working copy pushes to its own origin, so make the remote itself unreachable, as a real outage would)
+mv "${T}/remote.git" "${T}/remote.git.offline"
+run 6
+mv "${T}/remote.git.offline" "${T}/remote.git"
+after="$(cd "${T}/work" && ls -1d .git.broken-* 2>/dev/null | tr '\n' ' ')"
+published 6 && bad "run 6 published although the remote was unreachable" || ok "an unreachable remote: nothing published (as expected)"
+if [[ "${before}" == "${after}" ]] && git -C "${T}/work" rev-parse --verify --quiet HEAD >/dev/null; then
+  ok "an unreachable remote did not trigger a rebuild (working copy intact)"
+else bad "an unreachable remote was treated as corruption"; cat "${T}/out.6"; fi
+run 7; published 7 && ok "the next run with the remote back publishes" || { bad "no recovery after the temporary failure"; cat "${T}/out.7"; }
+
+# 7. No working copy at all: clone fresh.
+rm -rf "${T}/work"
+run 8; published 8 && ok "a missing working copy: cloned and published" || { bad "a missing working copy was not cloned"; cat "${T}/out.8"; }
+
+# 8. Overlap: another run holds the lock, so this one skips without changing anything.
+if command -v flock >/dev/null; then
+  ( exec 9>"${T}/lock"; flock 9; sleep 5 ) & holder=$!; sleep 1
+  head_before="$(git -C "${T}/work" rev-parse HEAD)"
+  run 9; rc9=$?
+  if [[ ${rc9} -eq 0 ]] && ! published 9 && [[ "$(git -C "${T}/work" rev-parse HEAD)" == "${head_before}" ]]; then
+    ok "a run blocked by the lock exits cleanly and changes nothing"
+  else bad "a locked run did not skip cleanly (rc ${rc9})"; cat "${T}/out.9"; fi
+  wait "${holder}"
+else
+  ok "flock not available on this host: overlap test skipped (the script then runs without a lock)"
+fi
 
 exit "${FAILED}"
