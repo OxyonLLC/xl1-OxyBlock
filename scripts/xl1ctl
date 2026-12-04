@@ -399,7 +399,11 @@ cmd_update() {
   need_root update
 
   if [[ "${1:-}" == "--release" ]]; then
-    local tag="${2:-latest}" repo="${XL1_RELEASE_REPO:-LewSales/xl1-block-producer-pi}"
+    # Releases come from the repository's current, canonical name. Older installs used
+    # LewSales/xl1-block-producer-pi, which GitHub still redirects here; pointing at the
+    # canonical name removes that dependency before any future rename (OxyBlock, M1).
+    # XL1_RELEASE_REPO still overrides it.
+    local tag="${2:-latest}" repo="${XL1_RELEASE_REPO:-OxyonLLC/xl1-oxyonode}"
     local tmp; tmp="$(mktemp -d)"
     trap 'rm -rf "${tmp}"' RETURN
 

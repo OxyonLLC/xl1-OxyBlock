@@ -102,6 +102,7 @@ if bash "${HERE}/alert.test.sh"; then ok "alerter tests passed"; else bad "alert
 
 step "Host update arguments"
 if bash "${HERE}/host-update.test.sh"; then ok "host update tests passed"; else bad "host update tests failed"; fi
+if bash "${HERE}/xl1ctl-release.test.sh"; then ok "xl1ctl fetches releases from the canonical repository"; else bad "xl1ctl release-source tests failed"; fi
 
 step "Dashboard deploy"
 if bash "${HERE}/deploy.test.sh"; then ok "deploy refuses without an alert hold"; else bad "deploy tests failed"; fi
