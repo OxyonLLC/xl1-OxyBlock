@@ -3,9 +3,27 @@
 # the alerter lie: reporting nothing while three problems were live, and
 # reporting recoveries for conditions it could not see.
 set -uo pipefail
+# Fail closed: these tests must never reach a real alert channel. Channel settings inherited from the
+# caller's shell (an operator's exported topic or webhook, or a run on the Pi itself) are cleared, and any
+# real delivery tool is shadowed by stubs that refuse to send.
+unset XL1_ALERT_NTFY_TOPIC XL1_ALERT_NTFY_SERVER XL1_ALERT_WEBHOOK XL1_ALERT_EMAIL XL1_ALERT_DEADMAN_URL
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ALERT="${HERE}/../scripts/xl1-alert.sh"
 WORK="$(mktemp -d)"; SRV=""
+# curl stays real for the local fixture server (127.0.0.1) but refuses every other host; mail/sendmail refuse.
+mkdir -p "${WORK}/bin"
+REAL_CURL="$(command -v curl)"
+cat > "${WORK}/bin/curl" <<STUB
+#!/usr/bin/env bash
+for a in "\$@"; do case "\$a" in http://127.0.0.1*|http://localhost*) exec "${REAL_CURL}" "\$@";; http://*|https://*) echo "alert.test: refused real network call to \$a" >> "${WORK}/refused.log"; exit 7;; esac; done
+exec "${REAL_CURL}" "\$@"
+STUB
+printf '#!/usr/bin/env bash
+echo "alert.test: refused mail" >> "%s/refused.log"; exit 1
+' "${WORK}" > "${WORK}/bin/mail"
+cp "${WORK}/bin/mail" "${WORK}/bin/sendmail"
+chmod +x "${WORK}/bin/curl" "${WORK}/bin/mail" "${WORK}/bin/sendmail"
+export PATH="${WORK}/bin:${PATH}"
 trap 'rm -rf "${WORK}"; [[ -n "${SRV}" ]] && kill "${SRV}" 2>/dev/null' EXIT
 FAILED=0
 check() { if [[ "$2" == "$3" ]]; then printf '    ok   %s\n' "$1"; else printf '    FAIL %s\n         want: %s\n         got:  %s\n' "$1" "$3" "$2"; FAILED=$((FAILED+1)); fi; }
@@ -356,5 +374,14 @@ has   "other telemetry keys still do"                     "Public windows.json" 
 F --release >/dev/null
 
 kill "${SRV}" 2>/dev/null; wait "${SRV}" 2>/dev/null; SRV=""
+
+# Any attempt to reach a real host or send mail is itself a failure.
+if [[ -s "${WORK}/refused.log" ]]; then
+  printf '    FAIL a test tried to reach a real destination:
+'; sed 's/^/         /' "${WORK}/refused.log"; FAILED=$((FAILED+1))
+else
+  printf '    ok   no test reached a real destination
+'
+fi
 
 exit $(( FAILED > 0 ))
