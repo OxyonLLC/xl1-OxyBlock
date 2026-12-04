@@ -24,7 +24,7 @@ git clone --quiet "${T}/remote.git" "${T}/seed" 2>/dev/null
 
 run() {
   printf '{"schema":"test","n":%s}' "$1" > "${T}/public.json"
-  XL1_PUBLISH_ENV=/nonexistent XL1_PUBLISH_URL="file://${T}/public.json" XL1_PUBLISH_REPO="${REPO_OVERRIDE:-${T}/remote.git}" \
+  XL1_PUBLISH_ENV=/nonexistent XL1_PUBLISH_URL="file://${T}/public.json" XL1_PUBLISH_REPO="${T}/remote.git" \
   XL1_PUBLISH_BRANCH=main XL1_PUBLISH_PATH=xl1/test XL1_PUBLISH_WORKDIR="${T}/work" XL1_PUBLISH_PAGE='' \
   XL1_PUBLISH_LOCK="${T}/lock" bash "${SCRIPT}" >"${T}/out.$1" 2>&1
 }
@@ -59,7 +59,10 @@ run 5; published 5 && ok "a corrupted .git (empty HEAD, empty objects): rebuilt 
 
 # 6. A temporary failure is not corruption: an unreachable remote must not set the working copy aside.
 before="$(cd "${T}/work" && ls -1d .git.broken-* 2>/dev/null | tr '\n' ' ')"
-REPO_OVERRIDE="${T}/does-not-exist.git" run 6
+# (the working copy pushes to its own origin, so make the remote itself unreachable, as a real outage would)
+mv "${T}/remote.git" "${T}/remote.git.offline"
+run 6
+mv "${T}/remote.git.offline" "${T}/remote.git"
 after="$(cd "${T}/work" && ls -1d .git.broken-* 2>/dev/null | tr '\n' ' ')"
 published 6 && bad "run 6 published although the remote was unreachable" || ok "an unreachable remote: nothing published (as expected)"
 if [[ "${before}" == "${after}" ]] && git -C "${T}/work" rev-parse --verify --quiet HEAD >/dev/null; then
