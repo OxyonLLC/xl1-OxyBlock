@@ -65,6 +65,25 @@ pnpm install --frozen-lockfile
 pnpm xy compile
 [[ -f dist/node/entrypoint.mjs ]] || die "entrypoint did not compile"
 
+# xl1-cli 5.8.7+ rejects a reward address written with a 0x prefix (it wants
+# exactly 40 lowercase hex characters) and the producer exits at start. Most
+# operators wrote it as 0x…, so an auto-update would put their producer in a
+# restart loop. Normalise it here: same address, so rewards are unchanged.
+# Upstream's entrypoint passes the value through as given; drop this once it
+# normalises it itself.
+REWARD_FROM='const rewardAddress = rewardAddressRaw?.trim();'
+REWARD_TO='const rewardAddress = rewardAddressRaw?.trim().replace(/^0x/i, "").toLowerCase();'
+if grep -qF "${REWARD_FROM}" dist/node/entrypoint.mjs; then
+  ENTRY="$(cat dist/node/entrypoint.mjs; printf x)"; ENTRY="${ENTRY%x}"
+  printf '%s' "${ENTRY//"${REWARD_FROM}"/"${REWARD_TO}"}" > dist/node/entrypoint.mjs
+  grep -qF "${REWARD_TO}" dist/node/entrypoint.mjs || die "reward-address normalisation did not apply"
+  printf '    reward address: 0x prefix normalised in the entrypoint\n'
+elif grep -q 'replace(/\^0x/i' dist/node/entrypoint.mjs; then
+  printf '    reward address: entrypoint already normalises it\n'
+else
+  die "upstream entrypoint changed: re-check reward-address handling before publishing"
+fi
+
 # The label is what makes rollback cheap. Without it, asking an image which
 # xl1-cli it carries means starting a container just to run `xl1 --version` —
 # about ten seconds on a Pi 3, during which the producer is already stopped.
