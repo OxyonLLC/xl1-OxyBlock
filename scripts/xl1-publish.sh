@@ -251,6 +251,12 @@ cd "${WORKDIR}" || exit 1
 if (( ! DRY )); then
   if [[ ! -d .git ]] || ! git rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
     rebuild_in_place "working copy has no usable .git (an interrupted rebuild?)"
+  # An unclean shutdown can leave zero-byte object files while HEAD still resolves:
+  # every fetch then failed with "object file ... is empty" until someone stepped in
+  # (WinLEW PC, 2026-12-03 and 2026-12-15, ~13 h stale). A loose object is never
+  # empty, so one that is means the copy is damaged. -quit stops at the first.
+  elif [[ -n "$(find .git/objects -type f -empty -print -quit 2>/dev/null)" ]]; then
+    rebuild_in_place "working copy has empty object files (an unclean shutdown?)"
   fi
   prune_broken
 fi
@@ -296,7 +302,17 @@ fi
 
 # --- 2. Where the shared branch is now. Nothing is committed until this works,
 # so a network failure leaves no local commit behind to diverge later.
-g fetch --quiet origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}" || fail "fetch failed: ${GIT_ERR}"
+# A fetch that fails because the local object store is damaged (not the network)
+# gets one rebuild and one retry; a network failure still just fails this run.
+CORRUPT_RE='is empty|is corrupt|could not parse|bad object|fatal: missing'
+if ! g fetch --quiet origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"; then
+  if [[ "${GIT_ERR}" =~ ${CORRUPT_RE} ]]; then
+    rebuild_in_place "fetch hit a damaged object store: ${GIT_ERR:0:200}"
+    g fetch --quiet origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}" || fail "fetch failed after rebuild: ${GIT_ERR}"
+  else
+    fail "fetch failed: ${GIT_ERR}"
+  fi
+fi
 UPSTREAM="refs/remotes/origin/${BRANCH}"
 
 # --- 3. Local commits the branch does not have. Each run now builds on the

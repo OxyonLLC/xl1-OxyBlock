@@ -6,6 +6,8 @@
 #   3. only the newest .git.broken-* copy is kept;
 #   5. a .git that is present but CORRUPTED (empty HEAD, zero-byte objects: the 2026-12-01 WinLEW PC failure) is
 #      rebuilt and publishes again, and a file someone left in the working directory survives;
+#   5b. empty object files with HEAD still resolving (the 2026-12-15 WinLEW PC failure: every fetch said
+#      "object file ... is empty" for ~13 h) are rebuilt and publish again;
 #   6. a temporary failure (remote unreachable) is NOT treated as corruption: nothing set aside, the next run publishes;
 #   7. a missing working copy is cloned fresh;
 #   8. a run that finds another run holding the lock exits cleanly without touching anything.
@@ -56,6 +58,16 @@ find "${T}/work/.git/objects" -type f -name '[0-9a-f]*' 2>/dev/null | head -5 | 
 run 5; published 5 && ok "a corrupted .git (empty HEAD, empty objects): rebuilt and published" || { bad "a corrupted .git was not recovered"; cat "${T}/out.5"; }
 [[ -f "${T}/work/notes-not-ours.txt" ]] && ok "an unrelated file in the working directory survived the rebuild" || bad "the rebuild removed an unrelated file"
 [[ "$(cd "${T}/work" && ls -1d .git.broken-* 2>/dev/null | wc -l)" -ge 1 ]] && ok "the corrupted .git was kept aside for diagnosis" || bad "the corrupted .git was not kept"
+
+# 5b. The 2026-12-15 failure: HEAD resolves, but loose objects are zero bytes (unclean shutdown).
+run 50
+find "${T}/work/.git/objects" -type f -path '*/objects/[0-9a-f][0-9a-f]/*' 2>/dev/null | while read -r f; do chmod u+w "$f"; : > "$f"; done
+if git -C "${T}/work" rev-parse --verify --quiet HEAD >/dev/null && [[ -n "$(find "${T}/work/.git/objects" -type f -empty -print -quit)" ]]; then
+  run 51; published 51 && ok "empty objects with a resolving HEAD: rebuilt and published" || { bad "empty objects with a resolving HEAD were not recovered"; cat "${T}/out.51"; }
+  grep -q "empty object files" "${T}/out.51" && ok "and the reason was logged" || bad "the rebuild reason was not logged"
+else
+  bad "test setup: could not produce empty objects with a resolving HEAD"
+fi
 
 # 6. A temporary failure is not corruption: an unreachable remote must not set the working copy aside.
 before="$(cd "${T}/work" && ls -1d .git.broken-* 2>/dev/null | tr '\n' ' ')"
