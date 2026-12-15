@@ -1,6 +1,6 @@
 [Unit]
 Description=Publish the XL1 block-race observation
-Documentation=https://github.com/LewSales/xl1-block-producer-pi
+Documentation=https://github.com/OxyonLLC/xl1-OxyBlock
 After=network-online.target xl1-race.service
 Wants=network-online.target
 

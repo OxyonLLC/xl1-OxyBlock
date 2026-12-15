@@ -3527,7 +3527,7 @@ const snapshot = () => ({
     // Where this build's source lives. Configurable because the same file runs
     // two dashboards from two repositories, and the footer had the Pi's URL
     // hardcoded — so the Windows page has been pointing at the wrong source.
-    const source = envStr('DASH_SOURCE_URL', 'https://github.com/LewSales/xl1-block-producer-pi')
+    const source = envStr('DASH_SOURCE_URL', 'https://github.com/OxyonLLC/xl1-OxyBlock')
       .replace(/\/+$/, '')
     // A dirty build is not on GitHub. Linking its hash would land on a 404, and
     // an invitation to "verify the code" that 404s is worse than no link — so

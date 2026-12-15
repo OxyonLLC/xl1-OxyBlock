@@ -1,6 +1,6 @@
 [Unit]
 Description=XL1 block-race observer (read-only, beside the producer)
-Documentation=https://github.com/LewSales/xl1-block-producer-pi
+Documentation=https://github.com/OxyonLLC/xl1-OxyBlock
 # The chain keeps only the winning block; who else offered one, and when, exists
 # only if someone watches. This watches the network the producer is on, from the
 # producer's own network position, and serves race.json on loopback for

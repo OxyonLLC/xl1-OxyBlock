@@ -1,6 +1,6 @@
 [Unit]
 Description=Apply pending OS package upgrades and reboot if required
-Documentation=https://github.com/LewSales/xl1-block-producer-pi
+Documentation=https://github.com/OxyonLLC/xl1-OxyBlock
 After=network-online.target
 Wants=network-online.target
 
