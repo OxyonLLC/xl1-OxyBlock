@@ -1,6 +1,6 @@
 [Unit]
 Description=Publish the XL1 producer's public status page
-Documentation=https://github.com/LewSales/xl1-block-producer-pi
+Documentation=https://github.com/OxyonLLC/xl1-OxyBlock
 After=network-online.target xl1-dashboard.service
 Wants=network-online.target
 

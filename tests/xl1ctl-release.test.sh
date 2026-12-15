@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # `xl1ctl update --release`: where it downloads from. Releases come from the
-# repository's canonical name (OxyonLLC/xl1-oxyonode); XL1_RELEASE_REPO overrides
+# repository's canonical name (OxyonLLC/xl1-OxyBlock); XL1_RELEASE_REPO overrides
 # it. curl is stubbed: it records each URL and fails, so xl1ctl stops at
 # "could not download" before it loads an image or restarts anything.
 # Needs root (xl1ctl's need_root), as in CI and the Build-on-Dev container.
@@ -24,11 +24,11 @@ run() { : > "${WORK}/urls"; env PATH="${WORK}/bin:${PATH}" "$@" bash "${CTL}" up
 TAG=v2.6.0
 check "a failed download stops xl1ctl (non-zero exit)" "$( [[ $(run) -ne 0 ]] && echo yes )" "yes"
 check "by default it fetches from the canonical repository" "$(head -1 "${WORK}/urls")" \
-  "https://github.com/OxyonLLC/xl1-oxyonode/releases/download/v2.6.0/xl1-local-arm64.tar.gz"
+  "https://github.com/OxyonLLC/xl1-OxyBlock/releases/download/v2.6.0/xl1-local-arm64.tar.gz"
 TAG=latest
 run >/dev/null
 check "'latest' uses the latest-release path" "$(head -1 "${WORK}/urls")" \
-  "https://github.com/OxyonLLC/xl1-oxyonode/releases/latest/download/xl1-local-arm64.tar.gz"
+  "https://github.com/OxyonLLC/xl1-OxyBlock/releases/latest/download/xl1-local-arm64.tar.gz"
 TAG=v2.6.0
 run XL1_RELEASE_REPO=LewSales/xl1-block-producer-pi >/dev/null
 check "XL1_RELEASE_REPO still overrides (the old name keeps working through GitHub's redirect)" "$(head -1 "${WORK}/urls")" \
