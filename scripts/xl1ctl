@@ -10,6 +10,7 @@
 #   xl1ctl backup [FILE]       encrypted backup of /etc/xl1 (contains the seed)
 #   xl1ctl restore FILE        restore from one
 #   xl1ctl update --release    download the latest release and reload
+#   xl1ctl update --build [V]  build xl1-cli V (default: npm latest) here and reload
 #   xl1ctl update              reload images from tarballs already on disk
 #   xl1ctl versions            producer images kept on this Pi
 #   xl1ctl rollback [VERSION]  put the previous image back and restart
@@ -395,8 +396,95 @@ apply_ui_overlay() {
 # directory is root-owned, so a plain curl into it fails with a permission error
 # and leaves the previous images in place — after which `update` cheerfully
 # reloads exactly what was already running and reports success.
+# ------------------------------------------------------------- local CLI build
+#
+# Arie publishes xl1-cli far more often than we cut OxyBlock releases, and a node
+# a version behind loses its share of blocks within a day. So a Pi can build the
+# new CLI itself: one npm install on top of the release image it already runs.
+#
+# Built FROM the release image, not FROM xl1:local. Stacking each build on the
+# previous one would keep every old CLI in a lower layer and grow the card by a
+# few hundred MB per update; building on the release base keeps it to one layer.
+# Everything else (Node, presets, the entrypoint with its reward-address fix)
+# comes from that image unchanged, so the only thing that moves is the CLI.
+CLI_PACKAGE="@xyo-network/xl1-cli"
+NPM_REGISTRY="${XL1_NPM_REGISTRY:-https://registry.npmjs.org}"
+RELEASE_BASE=xl1:release-base
+# A Pi 3 has 1 GB and the producer is using most of it. npm with no ceiling can
+# push the kernel into killing the producer, so refuse to start without headroom
+# and cap npm's heap while it runs.
+BUILD_MIN_AVAILABLE_MB="${XL1_BUILD_MIN_AVAILABLE_MB:-350}"
+
+npm_latest_cli() {
+  curl -fsS --max-time 20 --retry 2 "${NPM_REGISTRY}/${CLI_PACKAGE}/latest" 2>/dev/null \
+    | grep -oE '"version" *: *"[0-9]+\.[0-9]+\.[0-9]+"' | head -n1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+'
+}
+
+mem_available_mb() { awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null; }
+
+# Build xl1:local-arm64 carrying xl1-cli $1. Leaves xl1:local and the running
+# producer untouched; the caller swaps and restarts only if this succeeds.
+build_cli_image() {
+  local want="$1" tmp avail
+  [[ "${want}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "not a version: '${want}'"
+
+  # The first local build records what the release shipped, so later builds
+  # start from it too. An update from a release refreshes it (cmd_update).
+  if ! docker image inspect "${RELEASE_BASE}" >/dev/null 2>&1; then
+    docker image inspect xl1:local >/dev/null 2>&1 || die "no xl1:local to build on — install a release first: sudo xl1ctl update --release"
+    docker tag xl1:local "${RELEASE_BASE}" || die "could not tag ${RELEASE_BASE}"
+    printf '  recorded the current image as %s (the base for local CLI builds)\n' "${RELEASE_BASE}"
+  fi
+
+  avail="$(mem_available_mb)"
+  if [[ -n "${avail}" ]] && (( avail < BUILD_MIN_AVAILABLE_MB )); then
+    die "only ${avail} MB of memory available (need ${BUILD_MIN_AVAILABLE_MB}) — not building next to a running producer; nothing changed"
+  fi
+
+  tmp="$(mktemp -d)"
+  cat > "${tmp}/Dockerfile" <<'DOCKERFILE'
+ARG BASE
+FROM ${BASE}
+ARG XL1_CLI_VERSION
+USER root
+RUN NODE_OPTIONS=--max-old-space-size=320 npm install -g --no-audit --no-fund "@xyo-network/xl1-cli@${XL1_CLI_VERSION}" \
+  && npm cache clean --force
+USER node
+LABEL org.xyo.xl1-cli.version="${XL1_CLI_VERSION}" org.opencontainers.image.version="${XL1_CLI_VERSION}"
+DOCKERFILE
+  printf '  building xl1-cli %s on %s (low priority; the producer keeps running)…\n' "${want}" "${RELEASE_BASE}"
+  if ! nice -n 19 docker build -q --build-arg "BASE=${RELEASE_BASE}" --build-arg "XL1_CLI_VERSION=${want}" \
+        -t xl1:local-arm64 "${tmp}" >/dev/null; then
+    rm -rf "${tmp}"
+    die "build of xl1-cli ${want} failed — nothing was restarted, the producer is still on the old image"
+  fi
+  rm -rf "${tmp}"
+
+  local got=""
+  got="$(docker run --rm --entrypoint xl1 xl1:local-arm64 --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)"
+  [[ "${got}" == "${want}" ]] || die "asked for xl1-cli ${want} but the built image reports '${got:-nothing}' — nothing was restarted"
+  printf '  built: xl1-cli %s\n' "${got}"
+}
+
 cmd_update() {
   need_root update
+
+  local prebuilt=0
+  if [[ "${1:-}" == "--build" ]]; then
+    local want="${2:-}"
+    if [[ -z "${want}" ]]; then
+      want="$(npm_latest_cli)" || want=""
+      [[ -n "${want}" ]] || die "could not read the latest ${CLI_PACKAGE} from ${NPM_REGISTRY}; nothing changed"
+    fi
+    local have=""; have="$(image_version xl1:local)" || have=""
+    if [[ "${have}" == "${want}" ]]; then
+      printf '\n%s✓%s already running xl1-cli %s — nothing to do\n\n' "${GREEN}" "${RESET}" "${want}"
+      return 0
+    fi
+    build_cli_image "${want}"
+    prebuilt=1
+    set -- ""
+  fi
 
   if [[ "${1:-}" == "--release" ]]; then
     # Releases come from the repository's current, canonical name. Older installs used
@@ -436,14 +524,16 @@ cmd_update() {
 
     set -- "${tmp}"
   fi
+  # Tarballs (a release bundle) become the base for later local CLI builds.
+  local from_release=1; (( prebuilt )) && from_release=0
 
   local dir="${1:-}"
-  if [[ -z "${dir}" ]]; then
+  if (( ! prebuilt )) && [[ -z "${dir}" ]]; then
     for c in "${HOME:-/root}/xl1-pi" /boot/firmware/xl1-pi /opt/xl1-pi "$(pwd)"; do
       [[ -f "${c}/xl1-local-arm64.tar.gz" ]] && { dir="${c}"; break; }
     done
   fi
-  [[ -n "${dir}" ]] || die "could not find the image tarballs.
+  (( prebuilt )) || [[ -n "${dir}" ]] || die "could not find the image tarballs.
     Download them:  xl1ctl update --release
     Or point at a bundle:  xl1ctl update /path/to/xl1-pi"
 
@@ -465,7 +555,9 @@ cmd_update() {
   # did not match reported "✓ images reloaded" while the old image kept running.
   # An operator was twice told an upgrade had landed when nothing had changed.
   local loaded=0 failed=0
+  (( prebuilt )) && loaded=1
   for t in xl1-local-arm64 xl1-dashboard-arm64; do
+    (( prebuilt )) && break
     [[ -f "${dir}/${t}.tar.gz" ]] || { printf '  %sskipping%s %s (not present)\n' "${DIM}" "${RESET}" "${t}"; continue; }
     printf '  loading %s…\n' "${t}"
     if gunzip -c "${dir}/${t}.tar.gz" | docker load | sed 's/^/    /'; then
@@ -495,6 +587,8 @@ cmd_update() {
   local new_ver=""
   new_ver="$(image_version xl1:local)" || new_ver=""
   [[ -n "${new_ver}" ]] && docker tag xl1:local "xl1:${new_ver}" >/dev/null 2>&1
+  # A release bundle is the new base for later local CLI builds.
+  (( from_release )) && docker tag xl1:local "${RELEASE_BASE}" >/dev/null 2>&1
 
   # Only record a target when the update changed something. Re-running update on
   # the version already installed must not leave rollback pointing at itself —
@@ -667,6 +761,8 @@ ${BOLD}xl1ctl${RESET} — operate the XL1 block producer
   ${BOLD}restore${RESET} FILE        restore from a backup
   ${BOLD}update${RESET} --release [TAG]
                         download that release (default latest), verify, reload
+  ${BOLD}update${RESET} --build [VERSION]
+                        build that xl1-cli (default: newest on npm) on this Pi, then reload
   ${BOLD}update${RESET} [DIR]        reload images from tarballs already on disk
   ${BOLD}versions${RESET}            producer images kept here, and which is running
   ${BOLD}rollback${RESET} [VERSION]  retag xl1:local to the previous image and restart

@@ -1,11 +1,13 @@
 [Unit]
-Description=Check for a newer XL1 producer bundle every 72h
+Description=Check for a newer xl1-cli every 12h
 
 [Timer]
-# 72h, and never at boot: a node that just came back is the worst moment to
+# Never at boot: a node that just came back is the worst moment to
 # start pulling images and restarting the producer.
 OnBootSec=6h
-OnUnitActiveSec=72h
+# 12h: the check is two small HTTP requests; it only downloads or builds when
+# this Pi is actually behind, and a producer a version behind loses its blocks.
+OnUnitActiveSec=12h
 # Spread across an hour so several nodes on one release do not all download,
 # reload and restart in the same minute.
 RandomizedDelaySec=3600

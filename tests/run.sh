@@ -21,7 +21,7 @@ SHELL_SCRIPTS=(
   "${ROOT}/provision.sh" "${ROOT}/preflight.sh" "${ROOT}/build-images.sh"
   "${ROOT}/scripts/xl1-collect.sh" "${ROOT}/scripts/xl1-alert.sh" "${ROOT}/scripts/xl1-publish.sh"
   "${ROOT}/scripts/xl1ctl" "${ROOT}/scripts/xl1-screen-setup.sh" "${ROOT}/scripts/xl1-screen"
-  "${ROOT}/scripts/xl1-cpu-governor" "${ROOT}/scripts/deploy-dashboard.sh"
+  "${ROOT}/scripts/xl1-cpu-governor" "${ROOT}/scripts/deploy-dashboard.sh" "${ROOT}/scripts/xl1-autoupdate.sh"
 )
 
 step "Shell syntax"
@@ -103,6 +103,10 @@ if bash "${HERE}/alert.test.sh"; then ok "alerter tests passed"; else bad "alert
 step "Host update arguments"
 if bash "${HERE}/host-update.test.sh"; then ok "host update tests passed"; else bad "host update tests failed"; fi
 if bash "${HERE}/xl1ctl-release.test.sh"; then ok "xl1ctl fetches releases from the canonical repository"; else bad "xl1ctl release-source tests failed"; fi
+
+step "CLI auto-update"
+if bash "${HERE}/autoupdate.test.sh"; then ok "a release wins; a settled newer npm CLI is built here; nothing changes when nothing is newer"; else bad "autoupdate tests failed"; fi
+if bash "${HERE}/xl1ctl-build.test.sh"; then ok "a local CLI build that fails, or reports the wrong version, restarts nothing"; else bad "xl1ctl build tests failed"; fi
 
 step "Dashboard deploy"
 if bash "${HERE}/deploy.test.sh"; then ok "deploy refuses without an alert hold"; else bad "deploy tests failed"; fi
