@@ -54,7 +54,7 @@ for the differences and why each one exists.
 | `scripts/xl1-screen-setup.sh` | Brings up a 3.5" SPI panel on Bookworm and puts the dashboard on it. |
 | `scripts/xl1-screen-gfx` | Graphical dashboard for the 3.5" panel: three themes (hybrid, retro, modern), drawn straight to the framebuffer. Replaces the console one via `systemd/xl1-screen-gfx.service`. |
 | `scripts/xl1-touch` | Turns taps (and USB mouse clicks) on the panel into page and theme changes. |
-| `scripts/xl1-autoupdate.sh` | Checks the published manifest and installs a newer bundle when one is out. |
+| `scripts/xl1-autoupdate.sh` | Every 12h: installs a newer release bundle, or, when npm has a newer xl1-cli than any release, builds it on the Pi. |
 | `scripts/xl1-host-update.sh` | Keeps the Debian packages the producer runs on patched (security fixes on the next run). |
 | `scripts/xl1-publish.sh` | Publishes this node's public status (an allow-listed projection of the dashboard). |
 | `scripts/deploy-dashboard.sh` | Ships a rebuilt dashboard to the Pi by copying three files. |
@@ -71,7 +71,7 @@ for the differences and why each one exists.
 | `scripts/xl1-publish.sh` | Pushes this node's public status (the dashboard's `/api/public` allow-list) to the status repository. |
 | `publish.env.template` | Publisher config → `/etc/xl1/publish.env`. |
 | `scripts/xl1-host-update.sh` | Keeps the host's Debian packages patched; `--runtime` for Docker/containerd, which restarts the producer. |
-| `scripts/xl1-autoupdate.sh` | Checks the published release manifest and installs a newer bundle; `--check` changes nothing. |
+| `scripts/xl1-autoupdate.sh` | Release manifest first; otherwise builds a settled newer npm xl1-cli here (`xl1ctl update --build`). `--check` changes nothing; `XL1_CLI_AUTOBUILD=off` disables local builds. |
 | `scripts/deploy-dashboard.sh` | From a workstation: ships the dashboard's three files to the Pi under an alert hold. |
 | `build-images.sh` | Cross-builds both arm64 images on a workstation. Emits `SHA256SUMS`. |
 | `tests/` | The full check suite. `./tests/run.sh` runs everything CI runs. |
@@ -768,6 +768,7 @@ xl1ctl dashboard     # print the dashboard URLs
 sudo xl1ctl restart
 
 sudo xl1ctl update --release     # fetch the latest release, verify it, reload
+sudo xl1ctl update --build       # build the newest xl1-cli from npm here, reload
 sudo xl1ctl rollback             # undo that update, seconds, no network
 xl1ctl versions                  # producer images kept here
 sudo xl1ctl backup               # encrypted copy of /etc/xl1
@@ -778,6 +779,29 @@ release's `SHA256SUMS`, and refuses to load on a mismatch. Fetching them by hand
 into a root-owned bundle directory fails with a permission error, after which a
 plain `xl1ctl update` reloads the images already there and reports success —
 which is how an upgrade can appear to land twice without changing anything.
+
+### Staying on the newest xl1-cli
+
+New xl1-cli versions come out more often than OxyBlock releases, and a producer
+one version behind quickly loses its share of blocks. `xl1-autoupdate.timer`
+checks every 12 hours:
+
+1. If the release channel (`winlew.co/xl1/latest.json`) has a newer CLI, it
+   installs that release: a tested bundle, preferred.
+2. Otherwise, if npm has a newer `@xyo-network/xl1-cli` that has been out for
+   at least `XL1_CLI_SETTLE_HOURS` (default 6), it runs `xl1ctl update --build`.
+
+`update --build` installs only the new CLI, as one layer on top of the release
+image (`xl1:release-base`). Node, the presets and the entrypoint stay exactly as
+the release shipped them. It builds at low priority while the producer keeps
+running, and refuses to start with less than `XL1_BUILD_MIN_AVAILABLE_MB`
+(default 350) of free memory. It checks that the built image reports the version
+it asked for. Only then does it swap images the same way a release does: the old
+image is kept, the producer restarts, and `sudo xl1ctl rollback` undoes it. A
+failed build changes nothing.
+
+Set `XL1_CLI_AUTOBUILD=off` in the service environment to turn local builds
+off and follow releases only.
 
 `update`, `backup` and `restore` take paths and therefore still ask for a
 password; the read-only and service-control verbs do not.

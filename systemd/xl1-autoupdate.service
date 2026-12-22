@@ -1,5 +1,5 @@
 [Unit]
-Description=Check for a newer XL1 producer bundle and install it
+Description=Keep the producer on the newest xl1-cli (release bundle, or a local build)
 Documentation=https://github.com/OxyonLLC/xl1-OxyBlock
 After=network-online.target docker.service
 Wants=network-online.target
@@ -13,4 +13,6 @@ ExecStart=/usr/local/bin/xl1-autoupdate.sh
 # The script leaves the running image untouched on failure and says so; the next
 # timer firing tries again.
 SuccessExitStatus=0 1
-TimeoutStartSec=1800
+# A local CLI build on a Pi 3 (npm install inside docker build) can take most of
+# half an hour; leave room so systemd does not kill it halfway.
+TimeoutStartSec=3600
